@@ -15,7 +15,7 @@ test("canonical redirect passes", () => assert.equal(checkNavigation(alias, cano
 test("wrong destination fails", () => assert.equal(checkNavigation(alias, canonical, [alias], alias), "REDIRECT_MISMATCH"));
 test("insecure hop fails", () => assert.equal(checkNavigation(alias, canonical, [alias, "http://glassandthorns.art/"], canonical), "INSECURE_REDIRECT"));
 test("external host fails", () => assert.equal(checkNavigation(alias, canonical, [alias, "https://example.org/"], canonical), "REDIRECT_MISMATCH"));
-test("redirect loop fails", () => assert.equal(checkNavigation(alias, canonical, [alias, canonical, alias], canonical), "REDIRECT_LOOP"));
+test("completed navigation with repeated URL is a review, not a confirmed loop", () => assert.equal(checkNavigation(alias, canonical, [alias, canonical, alias], canonical), "REPEATED_NAVIGATION"));
 
 test("inherited Pages domain is explicit and still checked", () => {
   const [, , start, expected] = SITES.find(s => s[0] === "glass-rose");

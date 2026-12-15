@@ -16,12 +16,12 @@ function checkNavigation(start, expected, chain, finalUrl) {
     if (url.protocol !== "https:") return "INSECURE_REDIRECT";
     if (!allowed.has(url.hostname) || url.username || url.password || url.port) return "REDIRECT_MISMATCH";
   }
+  if (chain.length > 9) return "REDIRECT_LIMIT";
+  if (new URL(finalUrl).href !== new URL(expected).href) return "REDIRECT_MISMATCH";
   for (const value of chain) {
-    if (seen.has(new URL(value).href)) return "REDIRECT_LOOP";
+    if (seen.has(new URL(value).href)) return "REPEATED_NAVIGATION";
     seen.add(new URL(value).href);
   }
-  if (chain.length > 9) return "REDIRECT_LOOP";
-  if (new URL(finalUrl).href !== new URL(expected).href) return "REDIRECT_MISMATCH";
   return null;
 }
 
@@ -61,14 +61,23 @@ async function inspect(browser, slug, label, url, expected, mode) {
     for (let request = response?.request(); request; request = request.redirectedFrom()) {
       result.redirectChain.unshift(request.url());
     }
+    result.title = await page.title();
     const violation = checkNavigation(url, expected, result.redirectChain, finalUrl);
-    if (violation) {
-      result.outcome = violation;
-      result.detail = "Expected " + expected + "; got " + finalUrl;
+    const challenge = response?.headers()["cf-mitigated"] === "challenge" ||
+      /^(just a moment|attention required)[.!…]*$/i.test(result.title.trim());
+    if (challenge || violation) {
+      result.outcome = challenge ? "CHALLENGE_REVIEW" : violation;
+      result.detail = "Expected " + expected + "; HTTP " + status + "; got " + finalUrl.split("?")[0] +
+        "; title: " + result.title.slice(0, 100);
+      // Preserve path-level navigation evidence without logging query parameters.
+      console.log("NAVIGATION DIAGNOSTIC", label, mode, result.outcome,
+        JSON.stringify(result.redirectChain.map(value => {
+          const parsed = new URL(value);
+          return parsed.origin + parsed.pathname;
+        })));
       return result;
     }
     if (!status || status < 200 || status >= 300) throw new Error("HTTP status " + status);
-    result.title = await page.title();
     result.hasMain = await page.locator("main").count() > 0;
     result.hasH1 = await page.locator("h1").count() > 0;
     const skip = page.locator('a.skip-link, a.grc-skip-link').first();
@@ -188,7 +197,7 @@ async function main() {
   console.log(lines.join("\n"));
   // PRs remain observational; scheduled/dispatch transport violations fail explicitly.
   if (process.env.GITHUB_EVENT_NAME !== "pull_request" &&
-      results.some(r => ["TLS_FAILED", "INSECURE_REDIRECT", "REDIRECT_MISMATCH", "REDIRECT_LOOP"].includes(r.outcome))) {
+      results.some(r => ["TLS_FAILED", "INSECURE_REDIRECT", "REDIRECT_MISMATCH", "REDIRECT_LOOP", "REDIRECT_LIMIT"].includes(r.outcome))) {
     process.exitCode = 1;
   }
 }
