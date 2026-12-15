@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { SITES, checkNavigation } = require("./browser_smoke.cjs");
+const { SITES, checkNavigation, responseEvidence, categoryFor } = require("./browser_smoke.cjs");
 
 const alias = "https://www.glassandthorns.art/";
 const canonical = "https://glassandthorns.art/";
@@ -22,4 +22,23 @@ test("inherited Pages domain is explicit and still checked", () => {
   assert.equal(start, "https://cjblackthorn.github.io/glass-rose-collective/");
   assert.equal(expected, "https://blackthornfieldnotes.ink/glass-rose-collective/");
   assert.equal(checkNavigation(start, expected, [start, expected], expected), null);
+});
+
+test("challenge correlation retains only safe fields and UTC timestamp", () => {
+  assert.deepEqual(responseEvidence("https://www.glassandthorns.art/a?secret=example", 403,
+    {"cf-ray":"a6a8b6a7cf94693f-LAX","cf-mitigated":"challenge","set-cookie":"private"},
+    "2026-12-15T21:43:00Z"), {atUtc:"2026-12-15T21:43:00Z",host:"www.glassandthorns.art",
+      path:"/a",status:403,rayId:"a6a8b6a7cf94693f-LAX",mitigated:"challenge"});
+});
+test("missing or malformed ray ID is not fabricated", () => {
+  for (const headers of [{},{"cf-ray":"not a ray"}])
+    assert.equal(responseEvidence(alias, 403, headers, "2026-12-15T21:43:00Z").rayId, null);
+});
+test("classification distinguishes edge, application, HTTP, transport and uncertainty", () => {
+  assert.equal(categoryFor("CHALLENGE_REVIEW"), "EDGE_SECURITY_CHALLENGE");
+  assert.equal(categoryFor("APPLICATION_REVIEW"), "APPLICATION_REVIEW");
+  assert.equal(categoryFor("HTTP_ERROR"), "HTTP_AVAILABILITY_REVIEW");
+  assert.equal(categoryFor("TLS_FAILED"), "TRANSPORT_POLICY_FAILURE");
+  assert.equal(categoryFor("RESOURCE_LOAD_UNVERIFIED"), "INFRASTRUCTURE_OR_NAVIGATION_UNVERIFIED");
+  assert.equal(categoryFor("PASS"), "PRODUCTION_PASS");
 });

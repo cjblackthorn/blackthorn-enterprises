@@ -25,6 +25,24 @@ function checkNavigation(start, expected, chain, finalUrl) {
   return null;
 }
 
+// Only allowlisted response fields are retained. Never log cookies, tokens or query strings.
+function responseEvidence(url, status, headers, atUtc) {
+  const parsed = new URL(url);
+  const ray = headers["cf-ray"] || "";
+  return {atUtc, host:parsed.hostname, path:parsed.pathname, status,
+    rayId:/^[a-f0-9]{8,32}(?:-[A-Z0-9]{2,8})?$/i.test(ray) ? ray : null,
+    mitigated:headers["cf-mitigated"] === "challenge" ? "challenge" : null};
+}
+
+function categoryFor(outcome) {
+  if (outcome === "PASS") return "PRODUCTION_PASS";
+  if (outcome === "CHALLENGE_REVIEW") return "EDGE_SECURITY_CHALLENGE";
+  if (outcome === "APPLICATION_REVIEW") return "APPLICATION_REVIEW";
+  if (outcome === "HTTP_ERROR") return "HTTP_AVAILABILITY_REVIEW";
+  if (["TLS_FAILED","INSECURE_REDIRECT","REDIRECT_MISMATCH","REDIRECT_LOOP","REDIRECT_LIMIT"].includes(outcome)) return "TRANSPORT_POLICY_FAILURE";
+  return "INFRASTRUCTURE_OR_NAVIGATION_UNVERIFIED";
+}
+
 async function inspect(browser, slug, label, url, expected, mode) {
   const context = await browser.newContext({
     viewport: mode === "mobile" ? { width: 390, height: 844 } : { width: 1440, height: 900 },
@@ -40,7 +58,15 @@ async function inspect(browser, slug, label, url, expected, mode) {
     ["GET", "HEAD"].includes(route.request().method()) ? route.continue() : route.abort()
   );
   const page = await context.newPage();
-  const result = { site: label, slug, mode, url, expectedUrl: expected, redirectChain: [], outcome: "UNVERIFIED", detail: "", httpStatus: null, finalUrl: null, title: "", hasMain: false, hasH1: false, skipLink: "absent", horizontalOverflowPx: null, pageErrors: [] };
+  const result = { site: label, slug, mode, url, expectedUrl: expected, redirectChain: [], navigationEvidence: [], startedAtUtc: new Date().toISOString(), outcome: "UNVERIFIED", detail: "", httpStatus: null, finalUrl: null, title: "", hasMain: false, hasH1: false, skipLink: "absent", horizontalOverflowPx: null, pageErrors: [] };
+  page.on("response", response => {
+    if (!response.request().isNavigationRequest()) return;
+    try {
+      if (response.request().frame() !== page.mainFrame()) return;
+      if (result.navigationEvidence.length < 24)
+        result.navigationEvidence.push(responseEvidence(response.url(), response.status(), response.headers(), new Date().toISOString()));
+    } catch { /* frame may be unavailable on an early navigation */ }
+  });
   page.on("pageerror", (error) => result.pageErrors.push(String(error).slice(0, 180)));
   try {
     const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 18_000 });
@@ -77,7 +103,11 @@ async function inspect(browser, slug, label, url, expected, mode) {
         })));
       return result;
     }
-    if (!status || status < 200 || status >= 300) throw new Error("HTTP status " + status);
+    if (!status || status < 200 || status >= 300) {
+      result.outcome = status ? "HTTP_ERROR" : "NAVIGATION_UNVERIFIED";
+      result.detail = "HTTP status " + status;
+      return result;
+    }
     result.hasMain = await page.locator("main").count() > 0;
     result.hasH1 = await page.locator("h1").count() > 0;
     const skip = page.locator('a.skip-link, a.grc-skip-link').first();
@@ -133,7 +163,7 @@ async function inspect(browser, slug, label, url, expected, mode) {
     if (result.horizontalOverflowPx > 4) warnings.push("horizontal overflow: " + result.horizontalOverflowPx + "px");
     if (result.pageErrors.length) warnings.push(result.pageErrors.length + " uncaught JS page error(s)");
     if (result.resourceEvidence.brokenLoadedImages.length) warnings.push(result.resourceEvidence.brokenLoadedImages.length + " broken loaded image(s)");
-    result.outcome = warnings.length ? "REVIEW" : "PASS";
+    result.outcome = result.loadState === "timeout" ? "RESOURCE_LOAD_UNVERIFIED" : warnings.length ? "APPLICATION_REVIEW" : "PASS";
     result.detail = warnings.length ? warnings.join("; ") : "HTML rendered; landmarks and basic keyboard/mobile checks passed";
     if (mode === "mobile" && !slug.includes("-alias-") && process.env.GITHUB_EVENT_NAME !== "pull_request") {
       try { await page.screenshot({ path: "browser-artifacts/" + slug + "-mobile.png", fullPage: false, timeout: 8_000 }); }
@@ -143,6 +173,11 @@ async function inspect(browser, slug, label, url, expected, mode) {
     result.outcome = /ERR_TOO_MANY_REDIRECTS/i.test(String(error)) ? "REDIRECT_LOOP" : /certificate|ERR_CERT|SSL|CERT_/i.test(String(error)) ? "TLS_FAILED" : "NAVIGATION_UNVERIFIED";
     result.detail = String(error).replace(/\s+/g, " ").slice(0, 280);
   } finally {
+    result.finishedAtUtc = new Date().toISOString();
+    result.category = categoryFor(result.outcome);
+    // Keep only path-level redirect evidence; exact URLs were used for validation.
+    result.redirectChain = result.redirectChain.map(value => { const u = new URL(value); return u.origin + u.pathname; });
+    if (result.finalUrl) { const u = new URL(result.finalUrl); result.finalUrl = u.origin + u.pathname; }
     await context.close();
   }
   return result;
@@ -158,7 +193,11 @@ async function main() {
       for (const mode of ["desktop", "mobile"]) {
         const result = await inspect(browser, slug, label, url, expected, mode);
         results.push(result);
-        console.log(label, mode, result.outcome, result.detail);
+        console.log(label, mode, result.category, result.outcome, result.detail);
+        if (result.category === "EDGE_SECURITY_CHALLENGE") {
+          console.log("EDGE_CHALLENGE_EVIDENCE", JSON.stringify({site:label,mode,startedAtUtc:result.startedAtUtc,
+            finishedAtUtc:result.finishedAtUtc,responses:result.navigationEvidence}));
+        }
         if (result.outcome !== "PASS") console.log("::warning title=Browser QA - " + label + " " + mode + "::" + result.outcome + " " + result.detail.replaceAll("%", " percent "));
       }
     }
@@ -181,6 +220,16 @@ async function main() {
     const note = [desktop, mobile].filter(x => x.outcome !== "PASS").map(x => x.mode + ": " + x.detail).join(" / ").replaceAll("|", "/").slice(0, 300);
     lines.push("| " + desktop.site + " | " + desktop.outcome + " | " + mobile.outcome + " | " + (note || "No smoke-test findings") + " |");
   }
+  const categories = {};
+  for (const r of results) categories[r.category] = (categories[r.category] || 0) + 1;
+  lines.push("", "### Outcome classification", "", ...Object.entries(categories).map(([k,v]) => "- " + k + ": " + v),
+    "", "### Edge challenge correlation (UTC)", "", "| Site | Mode | Timestamp UTC | Host | HTTP | Ray ID |", "| --- | --- | --- | --- | --- | --- |");
+  for (const r of results.filter(r => r.category === "EDGE_SECURITY_CHALLENGE")) {
+    const entries = r.navigationEvidence.filter(e => e.mitigated || e.status === 403);
+    for (const e of entries) lines.push("| " + [r.site,r.mode,e.atUtc,e.host,e.status,e.rayId || "not supplied"].join(" | ") + " |");
+    if (!entries.length) lines.push("| " + [r.site,r.mode,r.startedAtUtc,"not captured",r.httpStatus,"not supplied"].join(" | ") + " |");
+  }
+  lines.push("", "A challenge is neither an application pass nor an outage; correlate Ray ID and UTC time with Security Events. No challenge bypass attempted.");
   lines.push("", "### Passive asset evidence (unthrottled CI)", "",
     "| Site | Images loaded / page elements | Broken loaded images | Timing-visible same-origin KiB |",
     "| --- | ---: | ---: | ---: |");
@@ -202,5 +251,5 @@ async function main() {
   }
 }
 
-module.exports = { SITES, checkNavigation };
+module.exports = { SITES, checkNavigation, responseEvidence, categoryFor };
 if (require.main === module) main().catch((error) => { console.error(error); process.exitCode = 1; });
