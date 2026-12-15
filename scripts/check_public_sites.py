@@ -11,64 +11,36 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
 
-CHECKS = [
-    ("Blackthorn Enterprises", "https://blackthorn.enterprises/", "html"),
-    ("Blackthorn Rootworks", "https://rootworks.technerd.tech/", "html"),
-    ("Tropical Plants secure homepage", "https://tropicals.blackthorn.enterprises/", "html"),
-    ("Tropical Plants HTTP redirect", "http://tropicals.blackthorn.enterprises/", "redirect_https"),
-    ("Tropical Plants GitHub Pages alias", "https://cjblackthorn.github.io/blackthorn-tropicals/", "redirect_https"),
-    ("Corrine personal site", "https://corrinejblackthorn.com/", "html"),
-    ("Corrine resume PDF", "https://corrinejblackthorn.com/resume/Corrine-J-Blackthorn-Resume.pdf", "pdf"),
-    ("Field Notes", "https://blackthornfieldnotes.ink/", "html"),
-    ("TechNerd", "https://technerd.tech/", "html"),
-    ("Glass & Thorns", "https://glassandthorns.art/", "html"),
-    ("Glass & Thorns lyrics", "https://glassandthorns.art/lyrics/", "html"),
-    ("Glass & Thorns sitemap", "https://glassandthorns.art/sitemap.xml", "sitemap"),
-    ("Glass Rose Collective", "https://cjblackthorn.github.io/glass-rose-collective/", "html"),
-    ("Petal & Frame", "https://petalsnframes.art/", "html"),
-    ("Petal & Frame sitemap", "https://petalsnframes.art/sitemap.xml", "sitemap"),
-    ("Thorns2Roses", "https://thorns2roses.com/", "html"),
-    ("Thorns2Roses privacy policy", "https://thorns2roses.com/privacy.html", "html"),
-    ("Rootworks sitemap", "https://rootworks.technerd.tech/sitemap.xml", "sitemap"),
-]
+from site_probe import INVENTORY, TARGETS, PORTFOLIO, get_response, critical
+
+CHECKS = [(label, url, "html", expected) for _, label, url, expected in TARGETS]
+CHECKS += [(label + " HTTP redirect", "http://" + url.removeprefix("https://"), "html", expected)
+           for _, label, url, expected in PORTFOLIO]
+CHECKS += [(item["label"], item["url"], item["kind"], item["url"]) for item in INVENTORY["resources"]]
+
 
 def probe(item):
-    label, url, kind = item
-    result = {"site": label, "url": url, "kind": kind, "status": "UNVERIFIED", "detail": "", "http_status": None, "final_url": None}
-    try:
-        req = Request(url, headers={"User-Agent": "Blackthorn-site-audit/1.0 (+GitHub Actions)", "Accept": "*/*"})
-        with urlopen(req, timeout=18) as response:
-            final = response.geturl()
-            body = response.read(100_000)
-            ctype = response.headers.get("content-type", "").lower()
-            code = response.status
-        result.update(http_status=code, final_url=final)
-        if not final.startswith("https://"):
-            result["status"], result["detail"] = "INSECURE_REDIRECT", "Final URL is not HTTPS"
-        elif not (200 <= code < 300):
-            result["status"], result["detail"] = "HTTP_ERROR", f"HTTP {code}"
-        elif kind == "redirect_https" and final.rstrip("/") != "https://tropicals.blackthorn.enterprises":
-            result["status"], result["detail"] = "REDIRECT_MISMATCH", f"Expected secure Tropical Plants hostname; got {final}"
-        elif kind == "redirect_https" and final == url:
-            result["status"], result["detail"] = "REDIRECT_MISMATCH", "Expected HTTP or Pages alias to redirect"
-        elif kind == "pdf" and (not body.startswith(b"%PDF") or "pdf" not in ctype):
-            result["status"], result["detail"] = "CONTENT_MISMATCH", f"Expected PDF bytes and MIME; got {ctype}"
-        elif kind == "html" and b"<html" not in body.lower():
-            result["status"], result["detail"] = "CONTENT_MISMATCH", f"Expected HTML; got {ctype}"
-        elif kind == "sitemap" and not (b"<urlset" in body and b"<loc>" in body):
-            result["status"], result["detail"] = "CONTENT_MISMATCH", "Expected XML sitemap with URL entries"
-        else:
-            result["status"], result["detail"] = "PASS", f"HTTP {code}; type {ctype or 'unspecified'}"
-    except HTTPError as exc:
-        result["status"], result["detail"], result["http_status"] = "HTTP_ERROR", f"HTTP {exc.code}", exc.code
-    except (URLError, TimeoutError, OSError) as exc:
-        reason = str(getattr(exc, "reason", exc))
-        result["status"] = "TLS_FAILED" if ("certificate" in reason.lower() or "ssl:" in reason.lower()) else "NETWORK_UNVERIFIED"
-        result["detail"] = reason[:350]
+    label, url, kind, expected = item
+    result = {"site": label, "url": url, "kind": kind, "expected_url": expected}
+    response = get_response(url, expected, user_agent="Blackthorn-site-audit/1.0", body_limit=100_000)
+    body = response.pop("body")
+    ctype = response.pop("headers").get("content-type", "").lower()
+    result.update(response)
+    if result["status"] != "OBSERVED":
+        return result
+    if not 200 <= result["http_status"] < 300:
+        result.update(status="HTTP_ERROR", detail=f"HTTP {result['http_status']}")
+    elif kind == "pdf" and (not body.startswith(b"%PDF") or "pdf" not in ctype):
+        result.update(status="CONTENT_MISMATCH", detail=f"Expected PDF; got {ctype}")
+    elif kind == "html" and b"<html" not in body.lower():
+        result.update(status="CONTENT_MISMATCH", detail=f"Expected HTML; got {ctype}")
+    elif kind == "sitemap" and not (b"<urlset" in body and b"<loc>" in body):
+        result.update(status="CONTENT_MISMATCH", detail="Expected XML sitemap")
+    else:
+        result.update(status="PASS", detail=f"HTTP {result['http_status']}; type {ctype or 'unspecified'}")
     return result
+
 
 def main():
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
@@ -102,9 +74,8 @@ def main():
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
             stream.write(markdown + "\n")
     print(f'\nChecks: {len(results)}, verified: {sum(x["status"] == "PASS" for x in results)}, needs triage: {sum(x["status"] != "PASS" for x in results)}')
-    # Network observations must not prevent unrelated website code merges.
-    # Critical TLS findings still require tracked, immediate remediation.
-    return 0
+    # Scheduled/dispatch runs fail on explicit transport policy findings; PRs remain observational.
+    return int(os.getenv("GITHUB_EVENT_NAME") != "pull_request" and any(critical(x["status"]) for x in results))
 
 if __name__ == "__main__":
     raise SystemExit(main())

@@ -2,32 +2,45 @@
 
 /** Read-only mobile and desktop browser smoke test of public Blackthorn sites. */
 const fs = require("node:fs");
-const { chromium } = require("playwright");
+const inventory = require("./site_inventory.json");
 
-const SITES = [
-  ["enterprises", "Blackthorn Enterprises", "https://blackthorn.enterprises/"],
-  ["rootworks", "Blackthorn Rootworks", "https://rootworks.technerd.tech/"],
-  ["tropicals", "Tropical Plants", "https://tropicals.blackthorn.enterprises/"],
-  ["personal", "Personal site", "https://corrinejblackthorn.com/"],
-  ["field-notes", "Field Notes", "https://blackthornfieldnotes.ink/"],
-  ["technerd", "TechNerd", "https://technerd.tech/"],
-  ["glass-thorns", "Glass & Thorns", "https://glassandthorns.art/"],
-  ["glass-rose", "Glass Rose Collective", "https://cjblackthorn.github.io/glass-rose-collective/"],
-  ["petal-frame", "Petal & Frame", "https://petalsnframes.art/"],
-  ["thorns2roses", "Thorns2Roses", "https://thorns2roses.com/"]
-];
+const SITES = inventory.sites.flatMap(site => [site.url, ...site.aliases].map((url, i) =>
+  [site.slug + (i ? "-alias-" + i : ""), site.label + (i ? " (" + new URL(url).hostname + ")" : ""), url, site.url]
+));
 
-async function inspect(browser, slug, label, url, mode) {
+function checkNavigation(start, expected, chain, finalUrl) {
+  const allowed = new Set([new URL(start).hostname, new URL(expected).hostname]);
+  const seen = new Set();
+  for (const value of [...chain, finalUrl]) {
+    const url = new URL(value);
+    if (url.protocol !== "https:") return "INSECURE_REDIRECT";
+    if (!allowed.has(url.hostname) || url.username || url.password || url.port) return "REDIRECT_MISMATCH";
+  }
+  for (const value of chain) {
+    if (seen.has(new URL(value).href)) return "REDIRECT_LOOP";
+    seen.add(new URL(value).href);
+  }
+  if (chain.length > 9) return "REDIRECT_LOOP";
+  if (new URL(finalUrl).href !== new URL(expected).href) return "REDIRECT_MISMATCH";
+  return null;
+}
+
+async function inspect(browser, slug, label, url, expected, mode) {
   const context = await browser.newContext({
     viewport: mode === "mobile" ? { width: 390, height: 844 } : { width: 1440, height: 900 },
     deviceScaleFactor: 1,
     isMobile: mode === "mobile",
     hasTouch: mode === "mobile",
     reducedMotion: "reduce",
-    ignoreHTTPSErrors: false
+    ignoreHTTPSErrors: false,
+    serviceWorkers: "block"
   });
+  // Block state-changing HTTP methods; do not submit forms or click external actions.
+  await context.route("**/*", route =>
+    ["GET", "HEAD"].includes(route.request().method()) ? route.continue() : route.abort()
+  );
   const page = await context.newPage();
-  const result = { site: label, slug, mode, url, outcome: "UNVERIFIED", detail: "", httpStatus: null, finalUrl: null, title: "", hasMain: false, hasH1: false, skipLink: "absent", horizontalOverflowPx: null, pageErrors: [] };
+  const result = { site: label, slug, mode, url, expectedUrl: expected, redirectChain: [], outcome: "UNVERIFIED", detail: "", httpStatus: null, finalUrl: null, title: "", hasMain: false, hasH1: false, skipLink: "absent", horizontalOverflowPx: null, pageErrors: [] };
   page.on("pageerror", (error) => result.pageErrors.push(String(error).slice(0, 180)));
   try {
     const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 18_000 });
@@ -45,8 +58,16 @@ async function inspect(browser, slug, label, url, mode) {
     const status = response ? response.status() : null;
     result.finalUrl = finalUrl;
     result.httpStatus = status;
-    if (!finalUrl.startsWith("https://")) throw new Error("Navigation ended at an insecure URL");
-    if (!status || status >= 400) throw new Error("HTTP status " + status);
+    for (let request = response?.request(); request; request = request.redirectedFrom()) {
+      result.redirectChain.unshift(request.url());
+    }
+    const violation = checkNavigation(url, expected, result.redirectChain, finalUrl);
+    if (violation) {
+      result.outcome = violation;
+      result.detail = "Expected " + expected + "; got " + finalUrl;
+      return result;
+    }
+    if (!status || status < 200 || status >= 300) throw new Error("HTTP status " + status);
     result.title = await page.title();
     result.hasMain = await page.locator("main").count() > 0;
     result.hasH1 = await page.locator("h1").count() > 0;
@@ -105,12 +126,12 @@ async function inspect(browser, slug, label, url, mode) {
     if (result.resourceEvidence.brokenLoadedImages.length) warnings.push(result.resourceEvidence.brokenLoadedImages.length + " broken loaded image(s)");
     result.outcome = warnings.length ? "REVIEW" : "PASS";
     result.detail = warnings.length ? warnings.join("; ") : "HTML rendered; landmarks and basic keyboard/mobile checks passed";
-    if (mode === "mobile") {
+    if (mode === "mobile" && url === expected && process.env.GITHUB_EVENT_NAME !== "pull_request") {
       try { await page.screenshot({ path: "browser-artifacts/" + slug + "-mobile.png", fullPage: false, timeout: 8_000 }); }
       catch (error) { result.detail += "; screenshot unavailable"; }
     }
   } catch (error) {
-    result.outcome = /certificate|ERR_CERT|SSL|CERT_/i.test(String(error)) ? "TLS_FAILED" : "NAVIGATION_UNVERIFIED";
+    result.outcome = /ERR_TOO_MANY_REDIRECTS/i.test(String(error)) ? "REDIRECT_LOOP" : /certificate|ERR_CERT|SSL|CERT_/i.test(String(error)) ? "TLS_FAILED" : "NAVIGATION_UNVERIFIED";
     result.detail = String(error).replace(/\s+/g, " ").slice(0, 280);
   } finally {
     await context.close();
@@ -120,12 +141,13 @@ async function inspect(browser, slug, label, url, mode) {
 
 async function main() {
   fs.mkdirSync("browser-artifacts", { recursive: true });
+  const { chromium } = require("playwright");
   const browser = await chromium.launch({ headless: true });
   const results = [];
   try {
-    for (const [slug, label, url] of SITES) {
+    for (const [slug, label, url, expected] of SITES) {
       for (const mode of ["desktop", "mobile"]) {
-        const result = await inspect(browser, slug, label, url, mode);
+        const result = await inspect(browser, slug, label, url, expected, mode);
         results.push(result);
         console.log(label, mode, result.outcome, result.detail);
         if (result.outcome !== "PASS") console.log("::warning title=Browser QA - " + label + " " + mode + "::" + result.outcome + " " + result.detail.replaceAll("%", " percent "));
@@ -164,7 +186,12 @@ async function main() {
     "", "This is **not** a WCAG audit, user consent/form submission test, performance benchmark, or production security assessment. Noncritical findings belong in [queue #4](https://github.com/cjblackthorn/blackthorn-enterprises/issues/4). Tropical Plants HTTPS enforcement was fixed and independently verified in [closed issue #14](https://github.com/cjblackthorn/blackthorn-tropicals/issues/14).");
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
   console.log(lines.join("\n"));
-  // Do not block unrelated changes for known domain/network and accessibility findings.
+  // PRs remain observational; scheduled/dispatch transport violations fail explicitly.
+  if (process.env.GITHUB_EVENT_NAME !== "pull_request" &&
+      results.some(r => ["TLS_FAILED", "INSECURE_REDIRECT", "REDIRECT_MISMATCH", "REDIRECT_LOOP"].includes(r.outcome))) {
+    process.exitCode = 1;
+  }
 }
 
-main().catch((error) => { console.error(error); process.exitCode = 1; });
+module.exports = { SITES, checkNavigation };
+if (require.main === module) main().catch((error) => { console.error(error); process.exitCode = 1; });

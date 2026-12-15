@@ -1,0 +1,18 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { SITES, checkNavigation } = require("./browser_smoke.cjs");
+
+const alias = "https://www.glassandthorns.art/";
+const canonical = "https://glassandthorns.art/";
+
+test("all 16 custom hostnames and both Pages targets are unique", () => {
+  assert.equal(SITES.length, 18);
+  assert.equal(new Set(SITES.map(s => s[2])).size, 18);
+  assert.equal(new Set(SITES.map(s => s[0])).size, 18);
+  assert.equal(SITES.filter(s => new URL(s[2]).hostname !== "cjblackthorn.github.io").length, 16);
+});
+test("canonical redirect passes", () => assert.equal(checkNavigation(alias, canonical, [alias, canonical], canonical), null));
+test("wrong destination fails", () => assert.equal(checkNavigation(alias, canonical, [alias], alias), "REDIRECT_MISMATCH"));
+test("insecure hop fails", () => assert.equal(checkNavigation(alias, canonical, [alias, "http://glassandthorns.art/"], canonical), "INSECURE_REDIRECT"));
+test("external host fails", () => assert.equal(checkNavigation(alias, canonical, [alias, "https://example.org/"], canonical), "REDIRECT_MISMATCH"));
+test("redirect loop fails", () => assert.equal(checkNavigation(alias, canonical, [alias, canonical, alias], canonical), "REDIRECT_LOOP"));
