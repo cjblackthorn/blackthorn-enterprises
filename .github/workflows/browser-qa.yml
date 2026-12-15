@@ -8,11 +8,29 @@ on:
     branches: [main]
     paths:
       - 'scripts/browser_smoke.cjs'
+      - 'scripts/browser_local.cjs'
+      - 'scripts/test_browser_local.cjs'
+      - 'index.html'
+      - 'styles.css'
+      - 'assets/**'
+      - 'scripts/site_inventory.json'
+      - 'scripts/site_probe.py'
+      - 'scripts/test_site_probe.py'
+      - 'scripts/test_browser_inventory.cjs'
       - '.github/workflows/browser-qa.yml'
   pull_request:
     branches: [main]
     paths:
       - 'scripts/browser_smoke.cjs'
+      - 'scripts/browser_local.cjs'
+      - 'scripts/test_browser_local.cjs'
+      - 'index.html'
+      - 'styles.css'
+      - 'assets/**'
+      - 'scripts/site_inventory.json'
+      - 'scripts/site_probe.py'
+      - 'scripts/test_site_probe.py'
+      - 'scripts/test_browser_inventory.cjs'
       - '.github/workflows/browser-qa.yml'
 
 permissions:
@@ -21,7 +39,7 @@ permissions:
 jobs:
   browser-smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:
@@ -33,12 +51,29 @@ jobs:
         run: |
           npm install --no-save --package-lock=false playwright@1.65.0
           npx playwright install chromium
-      - name: Check browser smoke script syntax
-        run: node --check scripts/browser_smoke.cjs
+      - name: Check browser smoke script and inventory
+        run: |
+          node --check scripts/browser_smoke.cjs
+          node --check scripts/browser_local.cjs
+          node --test scripts/test_browser_inventory.cjs scripts/test_browser_local.cjs
       - name: Browser smoke test without submitting forms or bypassing TLS
         run: node scripts/browser_smoke.cjs
+      - name: Read public Tropicals source for isolated local tests
+        if: ${{ !cancelled() }}
+        uses: actions/checkout@v7
+        with:
+          repository: cjblackthorn/blackthorn-tropicals
+          ref: main
+          path: .qa/tropicals
+          persist-credentials: false
+      - name: Local browser regression without public network access
+        if: ${{ !cancelled() }}
+        run: |
+          echo "Enterprises source: $(git rev-parse HEAD)"
+          echo "Tropicals source: $(git -C .qa/tropicals rev-parse HEAD)"
+          node scripts/browser_local.cjs . .qa/tropicals
       - name: Preserve mobile screenshots and diagnostic JSON
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: browser-qa-results

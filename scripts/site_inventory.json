@@ -1,0 +1,22 @@
+{
+  "sites": [
+    {"slug":"enterprises","label":"Blackthorn Enterprises","url":"https://blackthorn.enterprises/","aliases":["https://www.blackthorn.enterprises/"]},
+    {"slug":"rootworks","label":"Blackthorn Rootworks","url":"https://rootworks.technerd.tech/","aliases":[]},
+    {"slug":"tropicals","label":"Tropical Plants","url":"https://tropicals.blackthorn.enterprises/","aliases":["https://cjblackthorn.github.io/blackthorn-tropicals/"]},
+    {"slug":"personal","label":"Personal site","url":"https://corrinejblackthorn.com/","aliases":["https://www.corrinejblackthorn.com/"]},
+    {"slug":"field-notes","label":"Field Notes","url":"https://blackthornfieldnotes.ink/","aliases":["https://www.blackthornfieldnotes.ink/"]},
+    {"slug":"technerd","label":"TechNerd","url":"https://technerd.tech/","aliases":["https://www.technerd.tech/"]},
+    {"slug":"glass-thorns","label":"Glass & Thorns","url":"https://glassandthorns.art/","aliases":["https://www.glassandthorns.art/"]},
+    {"slug":"glass-rose","label":"Glass Rose Collective","url":"https://cjblackthorn.github.io/glass-rose-collective/","canonical":"https://blackthornfieldnotes.ink/glass-rose-collective/","aliases":[]},
+    {"slug":"petal-frame","label":"Petal & Frame","url":"https://petalsnframes.art/","aliases":["https://www.petalsnframes.art/"]},
+    {"slug":"thorns2roses","label":"Thorns2Roses","url":"https://thorns2roses.com/","aliases":["https://www.thorns2roses.com/"]}
+  ],
+  "resources": [
+    {"label":"Corrine resume PDF","url":"https://corrinejblackthorn.com/resume/Corrine-J-Blackthorn-Resume.pdf","kind":"pdf"},
+    {"label":"Glass & Thorns lyrics","url":"https://glassandthorns.art/lyrics/","kind":"html"},
+    {"label":"Glass & Thorns sitemap","url":"https://glassandthorns.art/sitemap.xml","kind":"sitemap"},
+    {"label":"Petal & Frame sitemap","url":"https://petalsnframes.art/sitemap.xml","kind":"sitemap"},
+    {"label":"Thorns2Roses privacy policy","url":"https://thorns2roses.com/privacy.html","kind":"html"},
+    {"label":"Rootworks sitemap","url":"https://rootworks.technerd.tech/sitemap.xml","kind":"sitemap"}
+  ]
+}
