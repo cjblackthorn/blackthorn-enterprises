@@ -16,3 +16,10 @@ test("wrong destination fails", () => assert.equal(checkNavigation(alias, canoni
 test("insecure hop fails", () => assert.equal(checkNavigation(alias, canonical, [alias, "http://glassandthorns.art/"], canonical), "INSECURE_REDIRECT"));
 test("external host fails", () => assert.equal(checkNavigation(alias, canonical, [alias, "https://example.org/"], canonical), "REDIRECT_MISMATCH"));
 test("redirect loop fails", () => assert.equal(checkNavigation(alias, canonical, [alias, canonical, alias], canonical), "REDIRECT_LOOP"));
+
+test("inherited Pages domain is explicit and still checked", () => {
+  const [, , start, expected] = SITES.find(s => s[0] === "glass-rose");
+  assert.equal(start, "https://cjblackthorn.github.io/glass-rose-collective/");
+  assert.equal(expected, "https://blackthornfieldnotes.ink/glass-rose-collective/");
+  assert.equal(checkNavigation(start, expected, [start, expected], expected), null);
+});

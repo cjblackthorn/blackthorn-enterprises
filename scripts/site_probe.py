@@ -7,7 +7,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 INVENTORY = json.loads(Path(__file__).with_name("site_inventory.json").read_text())
 TARGETS = [
-    (site["slug"] + (f"-alias-{i}" if i else ""), site["label"] + (f" ({urlsplit(url).hostname})" if i else ""), url, site["url"])
+    (site["slug"] + (f"-alias-{i}" if i else ""), site["label"] + (f" ({urlsplit(url).hostname})" if i else ""), url, site.get("canonical", site["url"]))
     for site in INVENTORY["sites"]
     for i, url in enumerate([site["url"], *site["aliases"]])
 ]

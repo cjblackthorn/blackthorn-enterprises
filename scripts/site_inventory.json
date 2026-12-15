@@ -7,7 +7,7 @@
     {"slug":"field-notes","label":"Field Notes","url":"https://blackthornfieldnotes.ink/","aliases":["https://www.blackthornfieldnotes.ink/"]},
     {"slug":"technerd","label":"TechNerd","url":"https://technerd.tech/","aliases":["https://www.technerd.tech/"]},
     {"slug":"glass-thorns","label":"Glass & Thorns","url":"https://glassandthorns.art/","aliases":["https://www.glassandthorns.art/"]},
-    {"slug":"glass-rose","label":"Glass Rose Collective","url":"https://cjblackthorn.github.io/glass-rose-collective/","aliases":[]},
+    {"slug":"glass-rose","label":"Glass Rose Collective","url":"https://cjblackthorn.github.io/glass-rose-collective/","canonical":"https://blackthornfieldnotes.ink/glass-rose-collective/","aliases":[]},
     {"slug":"petal-frame","label":"Petal & Frame","url":"https://petalsnframes.art/","aliases":["https://www.petalsnframes.art/"]},
     {"slug":"thorns2roses","label":"Thorns2Roses","url":"https://thorns2roses.com/","aliases":["https://www.thorns2roses.com/"]}
   ],

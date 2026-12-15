@@ -19,6 +19,13 @@ class PortfolioTests(unittest.TestCase):
         self.assertEqual(sum(url.startswith("http:") for _, url, _, _ in CHECKS), 16)
         self.assertEqual(len({s for s, *_ in TARGETS}), 18)
 
+    def test_inherited_pages_custom_domain(self):
+        target = next(t for t in TARGETS if t[0] == "glass-rose")
+        self.assertEqual(target[3], "https://blackthornfieldnotes.ink/glass-rose-collective/")
+        h = StrictRedirects(target[2], target[3])
+        h.redirect_request(Request(target[2]), None, 301, "", Message(), target[3])
+        h.verify_final(target[3])
+
     def test_redirect_upgrade(self):
         start = "http://www.glassandthorns.art/"
         expected = "https://glassandthorns.art/"

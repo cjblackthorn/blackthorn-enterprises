@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const inventory = require("./site_inventory.json");
 
 const SITES = inventory.sites.flatMap(site => [site.url, ...site.aliases].map((url, i) =>
-  [site.slug + (i ? "-alias-" + i : ""), site.label + (i ? " (" + new URL(url).hostname + ")" : ""), url, site.url]
+  [site.slug + (i ? "-alias-" + i : ""), site.label + (i ? " (" + new URL(url).hostname + ")" : ""), url, site.canonical || site.url]
 ));
 
 function checkNavigation(start, expected, chain, finalUrl) {
@@ -126,7 +126,7 @@ async function inspect(browser, slug, label, url, expected, mode) {
     if (result.resourceEvidence.brokenLoadedImages.length) warnings.push(result.resourceEvidence.brokenLoadedImages.length + " broken loaded image(s)");
     result.outcome = warnings.length ? "REVIEW" : "PASS";
     result.detail = warnings.length ? warnings.join("; ") : "HTML rendered; landmarks and basic keyboard/mobile checks passed";
-    if (mode === "mobile" && url === expected && process.env.GITHUB_EVENT_NAME !== "pull_request") {
+    if (mode === "mobile" && !slug.includes("-alias-") && process.env.GITHUB_EVENT_NAME !== "pull_request") {
       try { await page.screenshot({ path: "browser-artifacts/" + slug + "-mobile.png", fullPage: false, timeout: 8_000 }); }
       catch (error) { result.detail += "; screenshot unavailable"; }
     }
