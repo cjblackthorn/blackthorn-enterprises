@@ -23,3 +23,24 @@ test("loopback server serves static assets but rejects writes, hidden files and 
     assert.equal((await fetch(server.origin+"/missing.html")).status,404);
   } finally { await server.close(); fs.rmSync(dir,{recursive:true,force:true}); }
 });
+
+test("candidate header is report-only on HTML, including directory pages, not assets", async()=>{
+  const {HEADER,policy}=require("./csp_policy.cjs");
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"csp-qa-"));
+  fs.mkdirSync(path.join(root,"lyrics"));
+  fs.writeFileSync(path.join(root,"index.html"),"<h1>Home</h1>");
+  fs.writeFileSync(path.join(root,"lyrics","index.html"),"<h1>Lyrics</h1>");
+  fs.writeFileSync(path.join(root,"styles.css"),"body {}");
+  const server=await serve(root,policy("glass-thorns"));
+  try {
+    for(const route of ["/","/lyrics/"]) {
+      const r=await fetch(server.origin+route);
+      assert.equal(r.status,200);
+      assert.equal(r.headers.get(HEADER),policy("glass-thorns"));
+      assert.equal(r.headers.get("Content-Security-Policy"),null);
+    }
+    const css=await fetch(server.origin+"/styles.css");
+    assert.equal(css.status,200);
+    assert.equal(css.headers.get(HEADER),null);
+  } finally {await server.close();fs.rmSync(root,{recursive:true,force:true});}
+});
