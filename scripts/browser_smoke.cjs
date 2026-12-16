@@ -3,6 +3,7 @@
 /** Read-only mobile and desktop browser smoke test of public Blackthorn sites. */
 const fs = require("node:fs");
 const inventory = require("./site_inventory.json");
+const {observe, violations, variantForUrl, documentEvidence} = require("./csp_policy.cjs");
 
 const SITES = inventory.sites.flatMap(site => [site.url, ...site.aliases].map((url, i) =>
   [site.slug + (i ? "-alias-" + i : ""), site.label + (i ? " (" + new URL(url).hostname + ")" : ""), url, site.canonical || site.url]
@@ -57,6 +58,7 @@ async function inspect(browser, slug, label, url, expected, mode) {
   await context.route("**/*", route =>
     ["GET", "HEAD"].includes(route.request().method()) ? route.continue() : route.abort()
   );
+  await observe(context);
   const page = await context.newPage();
   const result = { site: label, slug, mode, url, expectedUrl: expected, redirectChain: [], navigationEvidence: [], startedAtUtc: new Date().toISOString(), outcome: "UNVERIFIED", detail: "", httpStatus: null, finalUrl: null, title: "", hasMain: false, hasH1: false, skipLink: "absent", horizontalOverflowPx: null, pageErrors: [] };
   page.on("response", response => {
@@ -107,6 +109,21 @@ async function inspect(browser, slug, label, url, expected, mode) {
       result.outcome = status ? "HTTP_ERROR" : "NAVIGATION_UNVERIFIED";
       result.detail = "HTTP status " + status;
       return result;
+    }
+    // Passive CSP observation only: do not inject a candidate into production.
+    const candidate=variantForUrl(finalUrl);
+    if (candidate && status === 200 && (response.headers()["content-type"] || "").includes("text/html")) {
+      const blocks=await page.evaluate(()=>[...document.querySelectorAll("script:not([src]),style")].flatMap(el=>{
+        const type=(el.getAttribute("type")||"").toLowerCase().trim();
+        const text=el.textContent;
+        if(!text.trim()) return [];
+        if(el.tagName==="STYLE") return [{kind:"style",text}];
+        if(type && !["module","text/javascript","application/javascript","importmap"].includes(type)) return [];
+        return [{kind:text.includes("/cdn-cgi/challenge-platform")||text.includes("cf_chl_opt")?"edge":"script",text}];
+      }));
+      // Only derived counts/hash and sanitized events are persisted, never source text.
+      result.cspEvidence=documentEvidence(candidate,response.headers(),blocks,await violations(page));
+      console.log("CSP_LIVE_OBSERVATION",JSON.stringify({site:label,mode,...result.cspEvidence}));
     }
     result.hasMain = await page.locator("main").count() > 0;
     result.hasH1 = await page.locator("h1").count() > 0;
@@ -230,6 +247,14 @@ async function main() {
     if (!entries.length) lines.push("| " + [r.site,r.mode,r.startedAtUtc,"not captured",r.httpStatus,"not supplied"].join(" | ") + " |");
   }
   lines.push("", "A challenge is neither an application pass nor an outage; correlate Ray ID and UTC time with Security Events. No challenge bypass attempted.");
+  lines.push("", "### CSP observation (not enforcement certification)", "",
+    "| Site | Mode | Candidate | Header state | Edge | Inline hash review |",
+    "|---|---|---|---|---|---|");
+  for (const r of results) {
+    const e=r.cspEvidence;
+    lines.push("| "+[r.site,r.mode,e?.variant||"unverified",e?.headerState||"not observed",e?.edgeCompatibility||r.category,e?.unmatchedInline??"unknown"].join(" | ")+" |");
+  }
+  lines.push("", "No candidate is injected into a public page. Header/hash observations and challenges are diagnostic, not a rollout approval.");
   lines.push("", "### Passive asset evidence (unthrottled CI)", "",
     "| Site | Images loaded / page elements | Broken loaded images | Timing-visible same-origin KiB |",
     "| --- | ---: | ---: | ---: |");
