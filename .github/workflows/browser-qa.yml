@@ -15,6 +15,7 @@ on:
       - 'scripts/test_csp_policy.cjs'
       - 'scripts/test_browser_local.cjs'
       - 'index.html'
+      - 'site.js'
       - 'styles.css'
       - 'assets/**'
       - 'scripts/site_inventory.json'
@@ -33,6 +34,7 @@ on:
       - 'scripts/test_csp_policy.cjs'
       - 'scripts/test_browser_local.cjs'
       - 'index.html'
+      - 'site.js'
       - 'styles.css'
       - 'assets/**'
       - 'scripts/site_inventory.json'
@@ -61,6 +63,7 @@ jobs:
           npx playwright install chromium
       - name: Check browser smoke script and inventory
         run: |
+          node --check site.js
           node --check scripts/browser_smoke.cjs
           node --check scripts/browser_local.cjs
           node --check scripts/browser_csp.cjs
@@ -76,7 +79,7 @@ jobs:
           ref: main
           path: .qa/tropicals
           persist-credentials: false
-      - name: Local browser regression without public network access
+      - name: Local strict CSP browser regression without public network access
         if: ${{ !cancelled() }}
         run: |
           echo "Enterprises source: $(git rev-parse HEAD)"

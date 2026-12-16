@@ -28,6 +28,10 @@ class SiteHTML(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = dict(attrs)
+        if "style" in values or any(name.startswith("on") for name in values):
+            self.errors.append(f"Inline CSP-incompatible attribute on {tag}")
+        if tag == "script" and not values.get("src"):
+            self.errors.append("Inline executable script is not allowed")
         if tag == "html":
             self.html_lang = values.get("lang")
         if tag == "header":

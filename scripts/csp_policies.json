@@ -68,7 +68,7 @@
     "enterprises": {
       "hosts": ["blackthorn.enterprises", "www.blackthorn.enterprises"],
       "paths": ["/"],
-      "add": {"script-src": ["'sha256-XzgUe5OFqmw92fRcUj4AjwYpGUNdPyxTpzMkUICgemM='"]},
+      "add": {},
       "edgeChallengeReview": true,
       "review": ["Bot Fight Mode and Cloudflare JS detections must remain enabled. Do not hash a captured dynamic challenge script or bypass challenges; deployment compatibility needs separate live review."]
     },
