@@ -11,7 +11,7 @@ const MIME = {".html":"text/html; charset=utf-8",".css":"text/css",".js":"applic
   ".webp":"image/webp",".ico":"image/x-icon",".webmanifest":"application/manifest+json",
   ".woff":"font/woff",".woff2":"font/woff2",".avif":"image/avif",".gif":"image/gif"};
 
-async function serve(root, reportOnly = null) {
+async function serve(root, candidate = null, enforce = false) {
   root = fs.realpathSync(root);
   const server = http.createServer((req, res) => {
     try {
@@ -26,7 +26,7 @@ async function serve(root, reportOnly = null) {
         res.writeHead(404).end(); return;
       }
       const headers = {"Content-Type":type, "Cache-Control":"no-store"};
-      if (reportOnly && type.startsWith("text/html")) headers[HEADER] = reportOnly;
+      if (candidate && type.startsWith("text/html")) headers[enforce ? "Content-Security-Policy" : HEADER] = candidate;
       res.writeHead(200, headers);
       if (req.method === "HEAD") res.end(); else fs.createReadStream(file).pipe(res);
     } catch { res.writeHead(404).end(); }
@@ -40,6 +40,7 @@ async function common(page, origin, mode) {
   assert.equal(response.status(), 200);
   assert.equal(await page.locator("main").count(), 1);
   assert.equal(await page.locator("h1").count(), 1);
+  assert.equal(await page.locator("[style], [onclick], [onerror], script:not([src])").count(), 0);
   await page.keyboard.press("Tab");
   assert.equal(await page.locator("a.skip-link").evaluate(el => document.activeElement === el), true);
   await page.keyboard.press("Enter");
@@ -109,7 +110,7 @@ async function main() {
   const results = [];
   try {
     for (const [site, root, checks, slug] of sites) {
-      const server = await serve(root, policy(slug));
+      const server = await serve(root, policy(slug), true);
       try {
         for (const mode of ["desktop","mobile"]) {
           const context = await browser.newContext({viewport:mode === "mobile" ? {width:390,height:844} : {width:1440,height:900},
@@ -133,6 +134,7 @@ async function main() {
             assert.deepEqual(errors, []);
             assert.deepEqual(badResources, []);
             const cspViolations = [...priorViolations, ...await violations(page)];
+            assert.deepEqual(cspViolations, [], "Strict localhost CSP violations");
             results.push({site,mode,status:"LOCAL_PASS",cspViolations,cspClassification:cspViolations.length ? "CSP_REPORT_REVIEW" : "LOCAL_NO_OBSERVED_VIOLATIONS",edgeCompatibility:"NOT_TESTED_LOCAL_SOURCE"});
           } catch (error) { results.push({site,mode,status:"LOCAL_APPLICATION_FAILURE",detail:String(error).slice(0,500)}); }
           finally { await context.close(); }

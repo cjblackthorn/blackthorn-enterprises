@@ -44,3 +44,19 @@ test("candidate header is report-only on HTML, including directory pages, not as
     assert.equal(css.headers.get(HEADER),null);
   } finally {await server.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test("strict enforcement is optional and confined to local HTML responses", async () => {
+  const {HEADER, policy} = require("./csp_policy.cjs");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "csp-enforce-"));
+  fs.writeFileSync(path.join(root, "index.html"), "<h1>Home</h1>");
+  fs.writeFileSync(path.join(root, "site.js"), "console.log('local')");
+  const server = await serve(root, policy("enterprises"), true);
+  try {
+    const html = await fetch(server.origin);
+    assert.equal(html.headers.get("Content-Security-Policy"), policy("enterprises"));
+    assert.equal(html.headers.get(HEADER), null);
+    assert.doesNotMatch(policy("enterprises"), /sha256-/);
+    const js = await fetch(server.origin + "/site.js");
+    assert.equal(js.headers.get("Content-Security-Policy"), null);
+  } finally { await server.close(); fs.rmSync(root, {recursive:true,force:true}); }
+});
