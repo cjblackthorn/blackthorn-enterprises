@@ -9,6 +9,10 @@ on:
     paths:
       - 'scripts/browser_smoke.cjs'
       - 'scripts/browser_local.cjs'
+      - 'scripts/browser_csp.cjs'
+      - 'scripts/csp_policy.cjs'
+      - 'scripts/csp_policies.json'
+      - 'scripts/test_csp_policy.cjs'
       - 'scripts/test_browser_local.cjs'
       - 'index.html'
       - 'styles.css'
@@ -23,6 +27,10 @@ on:
     paths:
       - 'scripts/browser_smoke.cjs'
       - 'scripts/browser_local.cjs'
+      - 'scripts/browser_csp.cjs'
+      - 'scripts/csp_policy.cjs'
+      - 'scripts/csp_policies.json'
+      - 'scripts/test_csp_policy.cjs'
       - 'scripts/test_browser_local.cjs'
       - 'index.html'
       - 'styles.css'
@@ -55,7 +63,9 @@ jobs:
         run: |
           node --check scripts/browser_smoke.cjs
           node --check scripts/browser_local.cjs
-          node --test scripts/test_browser_inventory.cjs scripts/test_browser_local.cjs
+          node --check scripts/browser_csp.cjs
+          node --check scripts/csp_policy.cjs
+          node --test scripts/test_browser_inventory.cjs scripts/test_browser_local.cjs scripts/test_csp_policy.cjs
       - name: Browser smoke test without submitting forms or bypassing TLS
         run: node scripts/browser_smoke.cjs
       - name: Read public Tropicals source for isolated local tests
@@ -72,6 +82,19 @@ jobs:
           echo "Enterprises source: $(git rev-parse HEAD)"
           echo "Tropicals source: $(git -C .qa/tropicals rev-parse HEAD)"
           node scripts/browser_local.cjs . .qa/tropicals
+      - name: Read public Glass and Thorns source for isolated CSP tests
+        if: ${{ !cancelled() }}
+        uses: actions/checkout@v7
+        with:
+          repository: cjblackthorn/glass-and-thorns
+          ref: main
+          path: .qa/glass-thorns
+          persist-credentials: false
+      - name: CSP report-only controls and local regression (no public network)
+        if: ${{ !cancelled() }}
+        run: |
+          echo "Glass and Thorns source: $(git -C .qa/glass-thorns rev-parse HEAD)"
+          node scripts/browser_csp.cjs .qa/glass-thorns
       - name: Preserve mobile screenshots and diagnostic JSON
         if: always() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4

@@ -4,17 +4,19 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
+const {HEADER, policy, observe, violations} = require("./csp_policy.cjs");
 
 const MIME = {".html":"text/html; charset=utf-8",".css":"text/css",".js":"application/javascript",
   ".svg":"image/svg+xml",".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",
   ".webp":"image/webp",".ico":"image/x-icon",".webmanifest":"application/manifest+json",
   ".woff":"font/woff",".woff2":"font/woff2",".avif":"image/avif",".gif":"image/gif"};
 
-async function serve(root) {
+async function serve(root, reportOnly = null) {
   root = fs.realpathSync(root);
   const server = http.createServer((req, res) => {
     try {
-      const relative = decodeURIComponent(new URL(req.url, "http://localhost").pathname).replace(/^\/+/, "") || "index.html";
+      let relative = decodeURIComponent(new URL(req.url, "http://localhost").pathname).replace(/^\/+/, "") || "index.html";
+      if (relative.endsWith("/")) relative += "index.html";
       if (!["GET", "HEAD"].includes(req.method) || relative.split("/").some(p => p.startsWith("."))) {
         res.writeHead(403).end(); return;
       }
@@ -23,7 +25,9 @@ async function serve(root) {
       if (!file.startsWith(root + path.sep) || !type || !fs.statSync(file).isFile()) {
         res.writeHead(404).end(); return;
       }
-      res.writeHead(200, {"Content-Type":type, "Cache-Control":"no-store"});
+      const headers = {"Content-Type":type, "Cache-Control":"no-store"};
+      if (reportOnly && type.startsWith("text/html")) headers[HEADER] = reportOnly;
+      res.writeHead(200, headers);
       if (req.method === "HEAD") res.end(); else fs.createReadStream(file).pipe(res);
     } catch { res.writeHead(404).end(); }
   });
@@ -62,7 +66,7 @@ async function enterprises(page) {
   assert.equal(await page.locator("#year").innerText(), String(new Date().getFullYear()));
 }
 
-async function tropicals(page, mode) {
+async function tropicals(page, mode, priorViolations) {
   assert.match(await page.title(), /Tropical Plants/);
   if (mode === "mobile") {
     await page.locator(".nav-toggle").click();
@@ -88,6 +92,7 @@ async function tropicals(page, mode) {
   await page.keyboard.press("Escape");
   assert.equal(await page.locator("[data-cart-panel]").getAttribute("aria-hidden"), "true");
   assert.equal(await button.evaluate(el => document.activeElement === el), true);
+  priorViolations.push(...await violations(page));
   await page.reload({waitUntil:"load"});
   assert.equal(await count.innerText(), "1");
   await page.locator("[data-cart-open]").click();
@@ -98,13 +103,13 @@ async function tropicals(page, mode) {
 }
 
 async function main() {
-  const sites = [["Enterprises", process.argv[2], enterprises], ["Tropicals", process.argv[3], tropicals]];
+  const sites = [["Enterprises", process.argv[2], enterprises, "enterprises"], ["Tropicals", process.argv[3], tropicals, "tropicals"]];
   const {chromium} = require("playwright");
   const browser = await chromium.launch({headless:true});
   const results = [];
   try {
-    for (const [site, root, checks] of sites) {
-      const server = await serve(root);
+    for (const [site, root, checks, slug] of sites) {
+      const server = await serve(root, policy(slug));
       try {
         for (const mode of ["desktop","mobile"]) {
           const context = await browser.newContext({viewport:mode === "mobile" ? {width:390,height:844} : {width:1440,height:900},
@@ -115,6 +120,7 @@ async function main() {
             return new URL(request.url()).origin === server.origin && ["GET","HEAD"].includes(request.method()) ?
               route.continue() : route.abort();
           });
+          await observe(context);
           const page = await context.newPage();
           page.setDefaultTimeout(8000);
           const errors = [], badResources = [];
@@ -122,10 +128,12 @@ async function main() {
           page.on("response", response => { if (response.status() >= 400 && new URL(response.url()).origin === server.origin) badResources.push(response.url()); });
           try {
             await common(page, server.origin, mode);
-            await checks(page, mode);
+            const priorViolations = [];
+            await checks(page, mode, priorViolations);
             assert.deepEqual(errors, []);
             assert.deepEqual(badResources, []);
-            results.push({site,mode,status:"LOCAL_PASS"});
+            const cspViolations = [...priorViolations, ...await violations(page)];
+            results.push({site,mode,status:"LOCAL_PASS",cspViolations,cspClassification:cspViolations.length ? "CSP_REPORT_REVIEW" : "LOCAL_NO_OBSERVED_VIOLATIONS",edgeCompatibility:"NOT_TESTED_LOCAL_SOURCE"});
           } catch (error) { results.push({site,mode,status:"LOCAL_APPLICATION_FAILURE",detail:String(error).slice(0,500)}); }
           finally { await context.close(); }
         }

@@ -1,0 +1,84 @@
+{
+  "mode": "report-only",
+  "baseline": {
+    "default-src": ["'self'"],
+    "script-src": ["'self'"],
+    "script-src-attr": ["'none'"],
+    "style-src": ["'self'"],
+    "style-src-attr": ["'none'"],
+    "img-src": ["'self'"],
+    "font-src": ["'self'"],
+    "connect-src": ["'self'"],
+    "manifest-src": ["'self'"],
+    "media-src": ["'self'"],
+    "worker-src": ["'none'"],
+    "object-src": ["'none'"],
+    "base-uri": ["'none'"],
+    "frame-src": ["'none'"],
+    "frame-ancestors": ["'self'"],
+    "form-action": ["'none'"]
+  },
+  "sites": {
+    "glass-thorns": {
+      "hosts": ["glassandthorns.art", "www.glassandthorns.art"],
+      "paths": ["/", "/lyrics/"],
+      "add": {
+        "script-src": ["'sha256-XzgUe5OFqmw92fRcUj4AjwYpGUNdPyxTpzMkUICgemM='"],
+        "style-src": ["'sha256-3XgVn6tiqe/NwmsOILFvfTyou8Pk1uQNr/iqHehJowA='"]
+      },
+      "review": ["Recompute exact inline hashes from deployed HTML before pilot; validate email decoding and lyrics."]
+    },
+    "petal-frame": {
+      "hosts": ["petalsnframes.art", "www.petalsnframes.art"],
+      "paths": ["/", "/portfolio.html", "/collections.html", "/sessions.html", "/pricing.html", "/prints.html", "/testimonials.html", "/about.html", "/contact.html"],
+      "add": {"script-src": ["'sha256-rnSilqx70ysJSINaYijSOVvGOzG2uzSgg0sneaLAnns='"]},
+      "review": ["Revalidate the representative source-verified year hash on all pages; identify other inline scripts, move inline style attributes to CSS classes and gallery image onerror handlers to event listeners. Google Forms links are outbound navigation, not form submissions."]
+    },
+    "thorns2roses": {
+      "hosts": ["thorns2roses.com", "www.thorns2roses.com"],
+      "paths": ["/", "/policies.html", "/privacy.html", "/terms.html", "/what-to-expect.html", "/coaching-agreement.html", "/liability-waiver.html", "/recording-consent.html", "/crisis-policy.html", "/cancellation-policy.html", "/electronic-signature.html", "/first-session.html"],
+      "add": {"style-src": ["https://fonts.googleapis.com"], "font-src": ["https://fonts.gstatic.com"]},
+      "review": ["Replace inline print handlers with event listeners and verify navigation, fonts and policy printing. Google Forms links are outbound navigation."]
+    },
+    "field-notes": {
+      "hosts": ["blackthornfieldnotes.ink", "www.blackthornfieldnotes.ink"],
+      "paths": ["/", "/start-here/", "/about/", "/contact/", "/subscribe/", "/support/", "/privacy/", "/glass-rose-collective/"],
+      "add": {"script-src": ["https://static.cloudflareinsights.com"], "connect-src": ["https://cloudflareinsights.com"], "img-src": ["https://follow.it"]},
+      "replace": {"form-action": ["https://api.follow.it"]},
+      "review": ["Hash executable inline scripts; exclude JSON-LD data from executable script inventory. Review inline style, search JSON, speech synthesis, article tools, analytics and Follow.it subscription; never submit a real subscription. Tally and payment links are outbound navigation."]
+    },
+    "personal": {
+      "hosts": ["corrinejblackthorn.com", "www.corrinejblackthorn.com"],
+      "paths": ["/", "/about/", "/technology/", "/experience/", "/photography/", "/writing/", "/music/", "/advocacy/", "/projects/", "/contact/"],
+      "add": {"style-src": ["https://fonts.googleapis.com"], "font-src": ["https://fonts.gstatic.com"]},
+      "review": ["Hash Astro build-generated executable inline script and style content; recompute on builds; validate navigation and fonts. Outbound media links do not authorize frames."]
+    },
+    "technerd": {
+      "hosts": ["technerd.tech", "www.technerd.tech"],
+      "paths": ["/", "/about/", "/services/", "/insights/", "/projects/", "/resources/", "/contact/", "/request-consultation/", "/legal/privacy-policy/"],
+      "add": {},
+      "review": ["Review inline style attributes and email obfuscation; verify navigation. JSON-LD is data, not executable code."]
+    },
+    "rootworks": {
+      "hosts": ["rootworks.technerd.tech"],
+      "paths": ["/"],
+      "add": {"script-src": ["'sha256-XzgUe5OFqmw92fRcUj4AjwYpGUNdPyxTpzMkUICgemM='"]},
+      "review": ["Revalidate the source-verified year hash and externalize inline styles; validate email obfuscation."]
+    },
+    "enterprises": {
+      "hosts": ["blackthorn.enterprises", "www.blackthorn.enterprises"],
+      "paths": ["/"],
+      "add": {"script-src": ["'sha256-XzgUe5OFqmw92fRcUj4AjwYpGUNdPyxTpzMkUICgemM='"]},
+      "edgeChallengeReview": true,
+      "review": ["Bot Fight Mode and Cloudflare JS detections must remain enabled. Do not hash a captured dynamic challenge script or bypass challenges; deployment compatibility needs separate live review."]
+    },
+    "tropicals": {
+      "hosts": ["tropicals.blackthorn.enterprises"],
+      "paths": ["/"],
+      "add": {},
+      "replace": {"form-action": ["'self'"]},
+      "edgeChallengeReview": true,
+      "review": ["Verify cart, filters, localStorage and inquiry behavior with synthetic input only; never send mail. Bot Fight Mode and dynamic JS detection compatibility need separate live review."]
+    }
+  }
+}
