@@ -10,23 +10,12 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
 import json
 import os
 
-URLS = [
-    ("Blackthorn Enterprises", "https://blackthorn.enterprises/"),
-    ("Blackthorn Rootworks", "https://rootworks.technerd.tech/"),
-    ("Tropical Plants", "https://tropicals.blackthorn.enterprises/"),
-    ("Corrine personal", "https://corrinejblackthorn.com/"),
-    ("Field Notes", "https://blackthornfieldnotes.ink/"),
-    ("TechNerd", "https://technerd.tech/"),
-    ("Glass & Thorns", "https://glassandthorns.art/"),
-    ("Glass Rose Collective", "https://cjblackthorn.github.io/glass-rose-collective/"),
-    ("Petal & Frame", "https://petalsnframes.art/"),
-    ("Thorns2Roses", "https://thorns2roses.com/"),
-]
+from site_probe import TARGETS, get_response, critical
+
+URLS = [(label, url, expected) for _, label, url, expected in TARGETS]
 
 HEADERS = [
     "strict-transport-security",
@@ -41,40 +30,25 @@ HEADERS = [
 ]
 
 def probe(item):
-    name, url = item
-    out = {"site": name, "url": url, "status": "UNVERIFIED", "http_status": None,
-           "final_url": None, "observed_headers": {}, "notes": []}
-    try:
-        # A GET is used to reflect real navigation headers; only 1 byte is read.
-        req = Request(url, headers={"User-Agent": "Blackthorn-header-audit/1.0", "Accept": "text/html"})
-        with urlopen(req, timeout=18) as response:
-            actual = response.geturl()
-            out.update(http_status=response.status, final_url=actual,
-                       observed_headers={k:response.headers.get(k) for k in HEADERS})
-            response.read(1)
-        if not actual.startswith("https://"):
-            out["status"] = "INSECURE_FINAL_URL"
-        elif not (200 <= out["http_status"] < 300):
-            out["status"] = "HTTP_ERROR"
-        else:
-            out["status"] = "OBSERVED"
-        headers = out["observed_headers"]
-        if not headers["strict-transport-security"]:
-            out["notes"].append("HSTS not observed")
-        if not headers["content-security-policy"]:
-            out["notes"].append("CSP not observed")
-        if not headers["x-content-type-options"]:
-            out["notes"].append("X-Content-Type-Options not observed")
-        if not headers["referrer-policy"]:
-            out["notes"].append("Referrer-Policy not observed")
-        if not (headers["x-frame-options"] or
-                "frame-ancestors" in (headers["content-security-policy"] or "").lower()):
-            out["notes"].append("Framing restriction not observed")
-    except HTTPError as e:
-        out.update(status="HTTP_ERROR", http_status=e.code, notes=[f"HTTP {e.code}"])
-    except (URLError, TimeoutError, OSError) as e:
-        out.update(status="UNVERIFIED", notes=[str(getattr(e, "reason", e))[:220]])
+    name, url, expected = item
+    response = get_response(url, expected, user_agent="Blackthorn-header-audit/1.0", body_limit=1)
+    response.pop("body")
+    headers = response.pop("headers")
+    out = {"site": name, "url": url, "expected_url": expected, **response,
+           "observed_headers": {k: headers.get(k) for k in HEADERS}, "notes": []}
+    if out["status"] != "OBSERVED":
+        out["notes"].append(out["detail"])
+        return out
+    if not 200 <= out["http_status"] < 300:
+        out["status"] = "HTTP_ERROR"
+        return out
+    for header in ("strict-transport-security", "content-security-policy", "x-content-type-options", "referrer-policy"):
+        if not headers.get(header):
+            out["notes"].append(header + " not observed")
+    if not (headers.get("x-frame-options") or "frame-ancestors" in headers.get("content-security-policy", "").lower()):
+        out["notes"].append("Framing restriction not observed")
     return out
+
 
 def main():
     with ThreadPoolExecutor(max_workers=5) as pool:
@@ -83,7 +57,7 @@ def main():
         json.dumps({"checked_at_utc":datetime.now(timezone.utc).isoformat(),
                     "results":results}, indent=2)+"\n", encoding="utf-8")
     rows=["## Public website security-header baseline", "",
-          "Read-only response observation with strict TLS. **Missing headers do not automatically mean a security vulnerability.** Some GitHub Pages/custom-domain deployments cannot set arbitrary HTTP headers; any remediation must respect the actual hosting platform and business functionality.",
+          "Read-only response observation with strict TLS. Table values describe the final HTTPS response; redirect response headers are retained in the JSON chain. **Missing headers do not automatically mean a security vulnerability.** Some GitHub Pages/custom-domain deployments cannot set arbitrary HTTP headers; any remediation must respect the actual hosting platform and business functionality.",
           "", "| Site | Connection | HSTS | CSP | nosniff | Referrer | Frame restriction |",
           "| --- | --- | --- | --- | --- | --- | --- |"]
     for r in results:
@@ -106,6 +80,6 @@ def main():
     print(md)
     if os.getenv("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as fp:fp.write(md+"\n")
-    return 0  # A measurement run must not block unrelated site changes.
+    return int(os.getenv("GITHUB_EVENT_NAME") != "pull_request" and any(critical(x["status"]) for x in results))
 
 if __name__=="__main__":raise SystemExit(main())

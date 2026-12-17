@@ -2,32 +2,71 @@
 
 /** Read-only mobile and desktop browser smoke test of public Blackthorn sites. */
 const fs = require("node:fs");
-const { chromium } = require("playwright");
+const inventory = require("./site_inventory.json");
 
-const SITES = [
-  ["enterprises", "Blackthorn Enterprises", "https://blackthorn.enterprises/"],
-  ["rootworks", "Blackthorn Rootworks", "https://rootworks.technerd.tech/"],
-  ["tropicals", "Tropical Plants", "https://tropicals.blackthorn.enterprises/"],
-  ["personal", "Personal site", "https://corrinejblackthorn.com/"],
-  ["field-notes", "Field Notes", "https://blackthornfieldnotes.ink/"],
-  ["technerd", "TechNerd", "https://technerd.tech/"],
-  ["glass-thorns", "Glass & Thorns", "https://glassandthorns.art/"],
-  ["glass-rose", "Glass Rose Collective", "https://cjblackthorn.github.io/glass-rose-collective/"],
-  ["petal-frame", "Petal & Frame", "https://petalsnframes.art/"],
-  ["thorns2roses", "Thorns2Roses", "https://thorns2roses.com/"]
-];
+const SITES = inventory.sites.flatMap(site => [site.url, ...site.aliases].map((url, i) =>
+  [site.slug + (i ? "-alias-" + i : ""), site.label + (i ? " (" + new URL(url).hostname + ")" : ""), url, site.canonical || site.url]
+));
 
-async function inspect(browser, slug, label, url, mode) {
+function checkNavigation(start, expected, chain, finalUrl) {
+  const allowed = new Set([new URL(start).hostname, new URL(expected).hostname]);
+  const seen = new Set();
+  for (const value of [...chain, finalUrl]) {
+    const url = new URL(value);
+    if (url.protocol !== "https:") return "INSECURE_REDIRECT";
+    if (!allowed.has(url.hostname) || url.username || url.password || url.port) return "REDIRECT_MISMATCH";
+  }
+  if (chain.length > 9) return "REDIRECT_LIMIT";
+  if (new URL(finalUrl).href !== new URL(expected).href) return "REDIRECT_MISMATCH";
+  for (const value of chain) {
+    if (seen.has(new URL(value).href)) return "REPEATED_NAVIGATION";
+    seen.add(new URL(value).href);
+  }
+  return null;
+}
+
+// Only allowlisted response fields are retained. Never log cookies, tokens or query strings.
+function responseEvidence(url, status, headers, atUtc) {
+  const parsed = new URL(url);
+  const ray = headers["cf-ray"] || "";
+  return {atUtc, host:parsed.hostname, path:parsed.pathname, status,
+    rayId:/^[a-f0-9]{8,32}(?:-[A-Z0-9]{2,8})?$/i.test(ray) ? ray : null,
+    mitigated:headers["cf-mitigated"] === "challenge" ? "challenge" : null};
+}
+
+function categoryFor(outcome) {
+  if (outcome === "PASS") return "PRODUCTION_PASS";
+  if (outcome === "CHALLENGE_REVIEW") return "EDGE_SECURITY_CHALLENGE";
+  if (outcome === "APPLICATION_REVIEW") return "APPLICATION_REVIEW";
+  if (outcome === "HTTP_ERROR") return "HTTP_AVAILABILITY_REVIEW";
+  if (["TLS_FAILED","INSECURE_REDIRECT","REDIRECT_MISMATCH","REDIRECT_LOOP","REDIRECT_LIMIT"].includes(outcome)) return "TRANSPORT_POLICY_FAILURE";
+  return "INFRASTRUCTURE_OR_NAVIGATION_UNVERIFIED";
+}
+
+async function inspect(browser, slug, label, url, expected, mode) {
   const context = await browser.newContext({
     viewport: mode === "mobile" ? { width: 390, height: 844 } : { width: 1440, height: 900 },
     deviceScaleFactor: 1,
     isMobile: mode === "mobile",
     hasTouch: mode === "mobile",
     reducedMotion: "reduce",
-    ignoreHTTPSErrors: false
+    ignoreHTTPSErrors: false,
+    serviceWorkers: "block"
   });
+  // Block state-changing HTTP methods; do not submit forms or click external actions.
+  await context.route("**/*", route =>
+    ["GET", "HEAD"].includes(route.request().method()) ? route.continue() : route.abort()
+  );
   const page = await context.newPage();
-  const result = { site: label, slug, mode, url, outcome: "UNVERIFIED", detail: "", httpStatus: null, finalUrl: null, title: "", hasMain: false, hasH1: false, skipLink: "absent", horizontalOverflowPx: null, pageErrors: [] };
+  const result = { site: label, slug, mode, url, expectedUrl: expected, redirectChain: [], navigationEvidence: [], startedAtUtc: new Date().toISOString(), outcome: "UNVERIFIED", detail: "", httpStatus: null, finalUrl: null, title: "", hasMain: false, hasH1: false, skipLink: "absent", horizontalOverflowPx: null, pageErrors: [] };
+  page.on("response", response => {
+    if (!response.request().isNavigationRequest()) return;
+    try {
+      if (response.request().frame() !== page.mainFrame()) return;
+      if (result.navigationEvidence.length < 24)
+        result.navigationEvidence.push(responseEvidence(response.url(), response.status(), response.headers(), new Date().toISOString()));
+    } catch { /* frame may be unavailable on an early navigation */ }
+  });
   page.on("pageerror", (error) => result.pageErrors.push(String(error).slice(0, 180)));
   try {
     const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 18_000 });
@@ -45,9 +84,30 @@ async function inspect(browser, slug, label, url, mode) {
     const status = response ? response.status() : null;
     result.finalUrl = finalUrl;
     result.httpStatus = status;
-    if (!finalUrl.startsWith("https://")) throw new Error("Navigation ended at an insecure URL");
-    if (!status || status >= 400) throw new Error("HTTP status " + status);
+    for (let request = response?.request(); request; request = request.redirectedFrom()) {
+      result.redirectChain.unshift(request.url());
+    }
     result.title = await page.title();
+    const violation = checkNavigation(url, expected, result.redirectChain, finalUrl);
+    const challenge = response?.headers()["cf-mitigated"] === "challenge" ||
+      /^(just a moment|attention required)[.!…]*$/i.test(result.title.trim());
+    if (challenge || violation) {
+      result.outcome = challenge ? "CHALLENGE_REVIEW" : violation;
+      result.detail = "Expected " + expected + "; HTTP " + status + "; got " + finalUrl.split("?")[0] +
+        "; title: " + result.title.slice(0, 100);
+      // Preserve path-level navigation evidence without logging query parameters.
+      console.log("NAVIGATION DIAGNOSTIC", label, mode, result.outcome,
+        JSON.stringify(result.redirectChain.map(value => {
+          const parsed = new URL(value);
+          return parsed.origin + parsed.pathname;
+        })));
+      return result;
+    }
+    if (!status || status < 200 || status >= 300) {
+      result.outcome = status ? "HTTP_ERROR" : "NAVIGATION_UNVERIFIED";
+      result.detail = "HTTP status " + status;
+      return result;
+    }
     result.hasMain = await page.locator("main").count() > 0;
     result.hasH1 = await page.locator("h1").count() > 0;
     const skip = page.locator('a.skip-link, a.grc-skip-link').first();
@@ -103,16 +163,21 @@ async function inspect(browser, slug, label, url, mode) {
     if (result.horizontalOverflowPx > 4) warnings.push("horizontal overflow: " + result.horizontalOverflowPx + "px");
     if (result.pageErrors.length) warnings.push(result.pageErrors.length + " uncaught JS page error(s)");
     if (result.resourceEvidence.brokenLoadedImages.length) warnings.push(result.resourceEvidence.brokenLoadedImages.length + " broken loaded image(s)");
-    result.outcome = warnings.length ? "REVIEW" : "PASS";
+    result.outcome = result.loadState === "timeout" ? "RESOURCE_LOAD_UNVERIFIED" : warnings.length ? "APPLICATION_REVIEW" : "PASS";
     result.detail = warnings.length ? warnings.join("; ") : "HTML rendered; landmarks and basic keyboard/mobile checks passed";
-    if (mode === "mobile") {
+    if (mode === "mobile" && !slug.includes("-alias-") && process.env.GITHUB_EVENT_NAME !== "pull_request") {
       try { await page.screenshot({ path: "browser-artifacts/" + slug + "-mobile.png", fullPage: false, timeout: 8_000 }); }
       catch (error) { result.detail += "; screenshot unavailable"; }
     }
   } catch (error) {
-    result.outcome = /certificate|ERR_CERT|SSL|CERT_/i.test(String(error)) ? "TLS_FAILED" : "NAVIGATION_UNVERIFIED";
+    result.outcome = /ERR_TOO_MANY_REDIRECTS/i.test(String(error)) ? "REDIRECT_LOOP" : /certificate|ERR_CERT|SSL|CERT_/i.test(String(error)) ? "TLS_FAILED" : "NAVIGATION_UNVERIFIED";
     result.detail = String(error).replace(/\s+/g, " ").slice(0, 280);
   } finally {
+    result.finishedAtUtc = new Date().toISOString();
+    result.category = categoryFor(result.outcome);
+    // Keep only path-level redirect evidence; exact URLs were used for validation.
+    result.redirectChain = result.redirectChain.map(value => { const u = new URL(value); return u.origin + u.pathname; });
+    if (result.finalUrl) { const u = new URL(result.finalUrl); result.finalUrl = u.origin + u.pathname; }
     await context.close();
   }
   return result;
@@ -120,14 +185,19 @@ async function inspect(browser, slug, label, url, mode) {
 
 async function main() {
   fs.mkdirSync("browser-artifacts", { recursive: true });
+  const { chromium } = require("playwright");
   const browser = await chromium.launch({ headless: true });
   const results = [];
   try {
-    for (const [slug, label, url] of SITES) {
+    for (const [slug, label, url, expected] of SITES) {
       for (const mode of ["desktop", "mobile"]) {
-        const result = await inspect(browser, slug, label, url, mode);
+        const result = await inspect(browser, slug, label, url, expected, mode);
         results.push(result);
-        console.log(label, mode, result.outcome, result.detail);
+        console.log(label, mode, result.category, result.outcome, result.detail);
+        if (result.category === "EDGE_SECURITY_CHALLENGE") {
+          console.log("EDGE_CHALLENGE_EVIDENCE", JSON.stringify({site:label,mode,startedAtUtc:result.startedAtUtc,
+            finishedAtUtc:result.finishedAtUtc,responses:result.navigationEvidence}));
+        }
         if (result.outcome !== "PASS") console.log("::warning title=Browser QA - " + label + " " + mode + "::" + result.outcome + " " + result.detail.replaceAll("%", " percent "));
       }
     }
@@ -150,6 +220,16 @@ async function main() {
     const note = [desktop, mobile].filter(x => x.outcome !== "PASS").map(x => x.mode + ": " + x.detail).join(" / ").replaceAll("|", "/").slice(0, 300);
     lines.push("| " + desktop.site + " | " + desktop.outcome + " | " + mobile.outcome + " | " + (note || "No smoke-test findings") + " |");
   }
+  const categories = {};
+  for (const r of results) categories[r.category] = (categories[r.category] || 0) + 1;
+  lines.push("", "### Outcome classification", "", ...Object.entries(categories).map(([k,v]) => "- " + k + ": " + v),
+    "", "### Edge challenge correlation (UTC)", "", "| Site | Mode | Timestamp UTC | Host | HTTP | Ray ID |", "| --- | --- | --- | --- | --- | --- |");
+  for (const r of results.filter(r => r.category === "EDGE_SECURITY_CHALLENGE")) {
+    const entries = r.navigationEvidence.filter(e => e.mitigated || e.status === 403);
+    for (const e of entries) lines.push("| " + [r.site,r.mode,e.atUtc,e.host,e.status,e.rayId || "not supplied"].join(" | ") + " |");
+    if (!entries.length) lines.push("| " + [r.site,r.mode,r.startedAtUtc,"not captured",r.httpStatus,"not supplied"].join(" | ") + " |");
+  }
+  lines.push("", "A challenge is neither an application pass nor an outage; correlate Ray ID and UTC time with Security Events. No challenge bypass attempted.");
   lines.push("", "### Passive asset evidence (unthrottled CI)", "",
     "| Site | Images loaded / page elements | Broken loaded images | Timing-visible same-origin KiB |",
     "| --- | ---: | ---: | ---: |");
@@ -164,7 +244,12 @@ async function main() {
     "", "This is **not** a WCAG audit, user consent/form submission test, performance benchmark, or production security assessment. Noncritical findings belong in [queue #4](https://github.com/cjblackthorn/blackthorn-enterprises/issues/4). Tropical Plants HTTPS enforcement was fixed and independently verified in [closed issue #14](https://github.com/cjblackthorn/blackthorn-tropicals/issues/14).");
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
   console.log(lines.join("\n"));
-  // Do not block unrelated changes for known domain/network and accessibility findings.
+  // PRs remain observational; scheduled/dispatch transport violations fail explicitly.
+  if (process.env.GITHUB_EVENT_NAME !== "pull_request" &&
+      results.some(r => ["TLS_FAILED", "INSECURE_REDIRECT", "REDIRECT_MISMATCH", "REDIRECT_LOOP", "REDIRECT_LIMIT"].includes(r.outcome))) {
+    process.exitCode = 1;
+  }
 }
 
-main().catch((error) => { console.error(error); process.exitCode = 1; });
+module.exports = { SITES, checkNavigation, responseEvidence, categoryFor };
+if (require.main === module) main().catch((error) => { console.error(error); process.exitCode = 1; });
