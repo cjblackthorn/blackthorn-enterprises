@@ -30,7 +30,7 @@ test("external origins and form exceptions restricted to intended sites",()=>{
   for(const slug of Object.keys(allVariants())) {
     const d=directives(slug);
     assert.deepEqual(d["form-action"],slug==="field-notes"?["https://api.follow.it"]:slug==="tropicals"?["'self'"]:["'none'"]);
-    assert.equal(d["script-src"].includes("https://static.cloudflareinsights.com"),slug==="field-notes");
+    assert.equal(d["script-src"].includes("https://static.cloudflareinsights.com"),["field-notes","glass-thorns"].includes(slug));
     assert.equal(d["connect-src"].includes("https://cloudflareinsights.com"),slug==="field-notes");
     assert.equal(d["img-src"].includes("https://follow.it"),slug==="field-notes");
     assert.equal(d["style-src"].includes("https://fonts.googleapis.com"),["personal","thorns2roses","glass-rose-path"].includes(slug));
@@ -95,4 +95,10 @@ test("only Glass and Rootworks retain stable script hashes; only Glass style has
   assert.equal(allVariants()["glass-thorns"].rolloutClassification,"PILOT_ACTIVE");
   assert.equal(Object.values(allVariants()).filter(x=>x.rolloutClassification==="EDGE_REVIEW").length,2);
   assert.equal(Object.values(allVariants()).filter(x=>x.rolloutClassification==="REPORT_ONLY_CANDIDATE").length,7);
+});
+
+test("Glass pilot analytics allowance is script-only, without new connect origins",()=>{
+  const d=directives("glass-thorns");
+  assert.deepEqual(d["connect-src"],["'self'"]);
+  assert.equal(d["script-src"].filter(x=>x.startsWith("https://")).join(" "), "https://static.cloudflareinsights.com");
 });

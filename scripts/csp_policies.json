@@ -62,14 +62,15 @@
       ],
       "add": {
         "script-src": [
-          "'sha256-XzgUe5OFqmw92fRcUj4AjwYpGUNdPyxTpzMkUICgemM='"
+          "'sha256-XzgUe5OFqmw92fRcUj4AjwYpGUNdPyxTpzMkUICgemM='",
+          "https://static.cloudflareinsights.com"
         ],
         "style-src": [
           "'sha256-3XgVn6tiqe/NwmsOILFvfTyou8Pk1uQNr/iqHehJowA='"
         ]
       },
       "replace": {},
-      "policySha256": "86b0181ff0e2636bfb0933a20a78500bd7b08f67708adc8379b55536b3232138",
+      "policySha256": "dee20a74eb07eec9ee723a907b04d4e9a1d56a1da04aee80aee2c7c3b9b87b21",
       "rolloutStage": "5E.0",
       "rolloutClassification": "PILOT_ACTIVE",
       "edgeChallengeReview": false,

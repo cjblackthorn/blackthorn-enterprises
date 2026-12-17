@@ -133,3 +133,13 @@ No schedule, job, dependency, artifact retention, billing, DNS, email,
 Cloudflare or production deployment changes. No remote CSP collector means no
 visitor-wide violation telemetry. The policy inventory is **not** enforcement
 authorization; dynamic challenge hashes are never allowlisted.
+
+### December 17 pilot refinement
+
+Four live desktop/mobile report-only observations flagged the verified Cloudflare
+Web Analytics script origin. Cloudflare confirmed analytics auto-install is
+enabled. Allow only `https://static.cloudflareinsights.com` in Glass & Thorns
+`script-src`; retain both exact inline hashes and `connect-src 'self'` for
+proxied same-origin telemetry. No other policy, rule scope, HSTS, bot setting,
+or production enforcement change. Validate the revised hash, HTML-only scope and
+ordinary browser observations; retain the December 18 scheduled review.
