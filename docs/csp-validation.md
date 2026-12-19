@@ -86,3 +86,60 @@ node scripts/browser_local.cjs . /path/to/blackthorn-tropicals-checkout
 
 The browser commands require the same Chromium installation as existing CI.
 No live CSP header has been changed.
+
+# Phase 5E: revised candidates (December 16, 2026 PST)
+
+This section supersedes the Phase 5B candidate differences and rollout order
+above. The inventory retains all nine websites, 16 custom hostnames, and two
+additional GitHub Pages entry points. Nothing here applies a production policy.
+
+- Ten variants: nine site variants and a mutually exclusive Field Notes
+  /glass-rose-collective path variant (exact directory name or descendant only).
+  Neither policy grants Google Fonts access outside the intended scope.
+- Exact SHA-256 locks cover the serialized candidate headers, including spaces
+  and directive order. Glass retains its two previously validated inline
+  block hashes; Rootworks retains its single year-script hash. Other remediated
+  site policies no longer allow obsolete inline hashes.
+- The existing browser workflow tests all ten variants in two viewports using
+  isolated, locally fulfilled fixtures, including analytics and Follow.it
+  resource mocks. No submission or remote collector. Controls deliberately
+  distinguish local-only enforcement from report-only; no live enforcement.
+- Existing Glass source, Enterprises and Tropicals loopback regressions remain.
+  Ordinary public smoke navigation records candidate/header hash status, counts
+  of unmatched executable inline blocks, sanitized CSP events and separate
+  edge classification. It never inserts a policy into a live page or retains
+  raw inline text in CSP evidence. Challenge responses remain unverified,
+  not application failures or passes. A matching header is not proof of
+  compatibility or authorization.
+- Live observation covers existing smoke entry points, not every sampled path
+  from the assessment. The static assessment included 81 canonical pages.
+  Site-specific source CI remains essential to interaction coverage.
+
+| Stage | Variants | Classification / prerequisite |
+|---|---|---|
+| 5E.0 | Glass & Thorns | Existing pilot; scheduled review Dec 18, 5:20 PM PST |
+| 5E.1 | Rootworks, TechNerd | Report-only candidates, 48 hours per site |
+| 5E.2 | Thorns to Roses, Petals & Frames, personal | Report-only candidates, 48 hours per site |
+| 5E.3 | Field Notes, Glass Rose path | Separate scopes, 72 hours |
+| 5E.4 | Enterprises, Tropicals | Edge review, 72 hours; preserve Bot Fight Mode |
+
+Stages require separate approval, successful prior observation and rollback
+readiness. Rule expressions are proposal data, not executable infrastructure.
+They restrict scope to selected hosts, successful HTML responses and exclude
+challenge/ACME paths. If a later approved rollout regresses, remove or disable
+only its newly added report-only rule and recheck existing controls.
+
+No schedule, job, dependency, artifact retention, billing, DNS, email,
+Cloudflare or production deployment changes. No remote CSP collector means no
+visitor-wide violation telemetry. The policy inventory is **not** enforcement
+authorization; dynamic challenge hashes are never allowlisted.
+
+### December 17 pilot refinement
+
+Four live desktop/mobile report-only observations flagged the verified Cloudflare
+Web Analytics script origin. Cloudflare confirmed analytics auto-install is
+enabled. Allow only `https://static.cloudflareinsights.com` in Glass & Thorns
+`script-src`; retain both exact inline hashes and `connect-src 'self'` for
+proxied same-origin telemetry. No other policy, rule scope, HSTS, bot setting,
+or production enforcement change. Validate the revised hash, HTML-only scope and
+ordinary browser observations; retain the December 18 scheduled review.
